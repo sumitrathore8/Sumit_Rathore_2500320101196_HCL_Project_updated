@@ -1,0 +1,26 @@
+step_order,metric_name,category,rows_before,rows_removed_or_flagged,rows_after,pct_of_original,reason
+0,Original Raw Dataset,Baseline,541909,0,541909,0.0,Raw rows loaded from UCI Online Retail dataset
+1,Missing InvoiceNo Removed,Cleaning Filter,541909,0,541909,0.0,Removed records with null/blank InvoiceNo (raw nulls: 0)
+2,Missing StockCode Removed,Cleaning Filter,541909,0,541909,0.0,Removed records with null/blank StockCode (raw nulls: 0)
+3,Missing Description Removed,Cleaning Filter,541909,1454,540455,0.2683,Removed records with null/blank Description (raw nulls: 1454)
+4,Missing CustomerID Removed,Cleaning Filter,540455,133626,406829,24.6584,Removed guest/unidentified rows missing CustomerID (raw nulls: 135080)
+5,Cancelled Transactions Removed,Cleaning Filter,406829,8905,397924,1.6433,Removed credit notes / cancelled invoices starting with 'C' (raw cancelled: 9288)
+6,Invalid/Negative Quantity Removed,Cleaning Filter,397924,0,397924,0.0,Removed rows with Quantity <= 0 (raw Quantity <= 0: 10624)
+7,Invalid/Zero UnitPrice Removed,Cleaning Filter,397924,40,397884,0.0074,Removed rows with UnitPrice <= 0 (raw UnitPrice <= 0: 2517)
+8,Invalid/Non-Product Records Removed,Cleaning Filter,397884,1547,396337,0.2855,"Removed postage, bank charges, manual adjustments, samples, and gift vouchers"
+9,Exact Duplicate Lines Removed,Deduplication,396337,5187,391150,0.9572,Dropped exact duplicate rows across all columns (raw exact duplicates: 5268)
+10,Same-Invoice Duplicate SKUs Consolidated,Deduplication,391150,4824,386326,0.8902,"Aggregated multiple line items sharing the same (InvoiceNo, StockCode) to enforce 1 row per item per basket"
+11,Cleaned Transaction Lines (Final Cleaned Dataset),Summary,386326,0,386326,0.0,"Unique (InvoiceNo, StockCode) lines retained across all valid invoices"
+12,Total Cleaned Invoices,Summary,18402,0,18402,0.0,Total distinct valid invoices after cleaning
+13,Single-Item Baskets (BasketSize = 1),MBA Filter,18402,1315,17087,0.2427,Single-item invoices retained in FACT_TRANSACTION (IS_ELIGIBLE_BASKET=0) but excluded from association mining
+14,Rare Products (< 20 Baskets),MBA Filter,3659,1165,2494,0.215,Rare SKUs flagged IS_RARE_PRODUCT=1 (8377 transaction lines excluded from MBA)
+15,Eligible Multi-Item Baskets (N),MBA Universe,18402,1362,17040,0.2513,Distinct invoices with >= 2 non-rare products used as denominator N in Support/Confidence/Lift
+16,Eligible Transaction Lines for MBA,MBA Universe,386326,9676,376650,1.7855,Lines belonging to eligible multi-item baskets and non-rare SKUs
+90,Raw Missing InvoiceNo (Pre-Filter),Raw Audit,541909,0,541909,0.0,Raw rows with missing InvoiceNo
+91,Raw Missing StockCode (Pre-Filter),Raw Audit,541909,0,541909,0.0,Raw rows with missing StockCode
+92,Raw Missing Description (Pre-Filter),Raw Audit,541909,1454,540455,0.2683,Raw rows with missing Description
+93,Raw Missing CustomerID (Pre-Filter),Raw Audit,541909,135080,406829,24.9267,Raw rows with missing CustomerID
+94,Raw Cancelled Transactions (Pre-Filter),Raw Audit,541909,9288,532621,1.7139,Raw rows where InvoiceNo starts with 'C'
+95,Raw Quantity <= 0 (Pre-Filter),Raw Audit,541909,10624,531285,1.9605,Raw rows with zero or negative Quantity
+96,Raw UnitPrice <= 0 (Pre-Filter),Raw Audit,541909,2517,539392,0.4645,Raw rows with zero or negative UnitPrice
+97,Raw Exact Duplicates (Pre-Filter),Raw Audit,541909,5268,536641,0.9721,Raw rows identical across all 8 original columns

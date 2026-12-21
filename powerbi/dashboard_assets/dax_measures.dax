@@ -1,0 +1,162 @@
+// =============================================================================
+// File: powerbi/dashboard_assets/dax_measures.dax
+// Purpose: Production DAX Measures for Market Basket Analysis Power BI Dashboard
+// Tables Referenced:
+//   - FACT_TRANSACTION (fact_transaction.csv / Oracle FACT_TRANSACTION)
+//   - DIM_PRODUCT (dim_product.csv / Oracle DIM_PRODUCT)
+//   - DIM_CUSTOMER (dim_customer.csv / Oracle DIM_CUSTOMER)
+//   - DIM_DATE (dim_date.csv / Oracle DIM_DATE)
+//   - BASKET_LEVEL (basket_level.csv / Oracle VW_BASKET_SIZE_DIST)
+//   - FREQUENT_ITEMSETS (frequent_itemsets.csv)
+//   - ASSOCIATION_RULES (association_rules.csv)
+//   - PRODUCT_PAIRS (product_pairs_all.csv / Oracle VW_PRODUCT_PAIR_METRICS)
+//   - TOP_10_PAIRS (top_10_pairs.csv / Oracle VW_TOP_10_PAIRS)
+// =============================================================================
+
+// -----------------------------------------------------------------------------
+// PAGE 1: EXECUTIVE OVERVIEW KPIs
+// -----------------------------------------------------------------------------
+Total Transactions =
+DISTINCTCOUNT ( FACT_TRANSACTION[INVOICE_NO] )
+
+Eligible Baskets =
+CALCULATE (
+    DISTINCTCOUNT ( FACT_TRANSACTION[INVOICE_NO] ),
+    FACT_TRANSACTION[IS_ELIGIBLE_BASKET] = 1
+)
+
+Unique Customers =
+DISTINCTCOUNT ( FACT_TRANSACTION[CUSTOMER_ID] )
+
+Unique Products =
+DISTINCTCOUNT ( FACT_TRANSACTION[STOCK_CODE] )
+
+Total Revenue =
+SUM ( FACT_TRANSACTION[LINE_TOTAL] )
+
+Total Units Sold =
+SUM ( FACT_TRANSACTION[QUANTITY] )
+
+Average Basket Size =
+DIVIDE (
+    COUNTROWS ( FACT_TRANSACTION ),
+    [Total Transactions],
+    0
+)
+
+Average Order Value (AOV) =
+DIVIDE (
+    [Total Revenue],
+    [Total Transactions],
+    0
+)
+
+Total Frequent Itemsets =
+COUNTROWS ( FREQUENT_ITEMSETS )
+
+Total Association Rules =
+COUNTROWS ( ASSOCIATION_RULES )
+
+// -----------------------------------------------------------------------------
+// PAGE 2: PRODUCT ASSOCIATION ANALYSIS MEASURES
+// -----------------------------------------------------------------------------
+Selected Rule Support =
+AVERAGE ( ASSOCIATION_RULES[support] )
+
+Selected Rule Confidence =
+AVERAGE ( ASSOCIATION_RULES[confidence] )
+
+Selected Rule Lift =
+AVERAGE ( ASSOCIATION_RULES[lift] )
+
+Avg Pair Co-Occurrence =
+AVERAGE ( PRODUCT_PAIRS[PAIR_BASKETS] )
+
+Top Pair Support =
+MAX ( TOP_10_PAIRS[SUPPORT_PAIR] )
+
+Top Pair Max Confidence =
+MAX ( TOP_10_PAIRS[MAX_CONFIDENCE] )
+
+Top Pair Lift =
+MAX ( TOP_10_PAIRS[LIFT] )
+
+Matrix Pair Lift =
+MAX ( PRODUCT_PAIRS[LIFT] )
+
+Matrix Pair Support =
+MAX ( PRODUCT_PAIRS[SUPPORT_PAIR] )
+
+// -----------------------------------------------------------------------------
+// PAGE 3: CUSTOMER AND TRANSACTION ANALYSIS MEASURES
+// -----------------------------------------------------------------------------
+Purchase Frequency =
+DIVIDE (
+    [Total Transactions],
+    [Unique Customers],
+    0
+)
+
+Revenue per Customer =
+DIVIDE (
+    [Total Revenue],
+    [Unique Customers],
+    0
+)
+
+Repeat Customer Share =
+VAR RepeatCustomers =
+    CALCULATE (
+        DISTINCTCOUNT ( DIM_CUSTOMER[CUSTOMER_ID] ),
+        DIM_CUSTOMER[TOTAL_INVOICES] >= 2
+    )
+RETURN
+    DIVIDE ( RepeatCustomers, DISTINCTCOUNT ( DIM_CUSTOMER[CUSTOMER_ID] ), 0 )
+
+MoM Revenue Growth % =
+VAR CurrentMonthRev = [Total Revenue]
+VAR PrevMonthRev =
+    CALCULATE (
+        [Total Revenue],
+        DATEADD ( DIM_DATE[FULL_DATE], -1, MONTH )
+    )
+RETURN
+    DIVIDE ( CurrentMonthRev - PrevMonthRev, PrevMonthRev, BLANK () )
+
+// -----------------------------------------------------------------------------
+// PAGE 4: PRODUCT INSIGHTS & CROSS-SELLING MEASURES
+// -----------------------------------------------------------------------------
+Product Basket Penetration % =
+DIVIDE (
+    [Total Transactions],
+    CALCULATE ( [Total Transactions], ALL ( DIM_PRODUCT ) ),
+    0
+)
+
+Eligible Basket Support % =
+VAR ProdEligibleBaskets =
+    CALCULATE (
+        DISTINCTCOUNT ( FACT_TRANSACTION[INVOICE_NO] ),
+        FACT_TRANSACTION[IS_ELIGIBLE_BASKET] = 1,
+        DIM_PRODUCT[IS_RARE_PRODUCT] = 0
+    )
+VAR TotalEligibleBaskets =
+    CALCULATE (
+        DISTINCTCOUNT ( FACT_TRANSACTION[INVOICE_NO] ),
+        ALL ( DIM_PRODUCT ),
+        FACT_TRANSACTION[IS_ELIGIBLE_BASKET] = 1
+    )
+RETURN
+    DIVIDE ( ProdEligibleBaskets, TotalEligibleBaskets, 0 )
+
+Associated Rule Count for Product =
+VAR SelectedProduct = SELECTEDVALUE ( DIM_PRODUCT[STOCK_CODE] )
+RETURN
+    IF (
+        ISBLANK ( SelectedProduct ),
+        [Total Association Rules],
+        CALCULATE (
+            COUNTROWS ( ASSOCIATION_RULES ),
+            CONTAINSSTRING ( ASSOCIATION_RULES[antecedent_codes], SelectedProduct )
+        )
+    )

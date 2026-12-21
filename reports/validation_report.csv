@@ -1,0 +1,11 @@
+check_id,check_name,expected_value,actual_value,difference,status,details
+VAL-01,"Fact Table (INVOICE_NO, STOCK_CODE) Uniqueness",0,0,0,PASS,Ensures duplicate transaction lines cannot inflate SQL self-join pair counts.
+VAL-02,Eligible Basket Count Consistency (Python vs Star Schema),17040,17040,0,PASS,Verifies identical multi-item basket filtering across Python and SQL Star Schema.
+VAL-03,Zero Rare Products & Zero Single-Item Baskets in Eligible Set,"rare=0, min_basket>=2","rare=0, min_basket=2",0,PASS,Confirms all eligible baskets contain >= 2 non-rare SKUs.
+VAL-04,No Self-Pairs or Reversed Duplicate Pairs in Top 10,0,0,0,PASS,Verifies strict canonical ordering A < B and absence of self-pairing.
+VAL-05,Python Apriori 2-Itemsets vs SQL Self-Join Pair Counts,138,138,0,PASS,Compared all 138 frequent 2-itemsets passing MIN_SUPPORT=0.015; max support diff=0.00000000.
+VAL-06,Top 10 Product Pairs Parity (Python vs SQL Self-Join),10,10,0,PASS,Confirms exact Top 10 pair ordering and co-occurrence counts match SQL 07_top_10_pairs.sql.
+VAL-07,Support Formula Accuracy (pair_baskets / N),< 1e-4,0.0000000,0.0,PASS,Validates Support(A U B) = Count(A U B) / Eligible_Baskets across all rules.
+VAL-08,Confidence Formula Accuracy (Support(A U B) / Support(A)),< 1e-4,0.0000004,4e-07,PASS,Validates Confidence(A -> B) = Support(A U B) / Support(A) across all rules.
+VAL-09,Lift Formula Accuracy (Confidence(A -> B) / Support(B)),< 1e-4,0.0000038,3.8e-06,PASS,Validates Lift(A -> B) = Confidence(A -> B) / Support(B) across all rules.
+VAL-10,Live Oracle Database Execution,Oracle DSN connected,Not configured in local environment,N/A,SKIPPED,Oracle Database client/credentials not configured locally; SQL logic verified via Star Schema relational self-join simulation. Run sql/01..07 in Oracle SQL Developer to complete live DB check.

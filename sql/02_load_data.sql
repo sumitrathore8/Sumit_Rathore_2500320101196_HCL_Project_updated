@@ -1,0 +1,174 @@
+-- =============================================================================
+-- File: sql/02_load_data.sql
+-- Purpose: Load Star Schema Tables from Cleaned CSV Exports (data/output/*.csv)
+-- Methods Supported:
+--   Option A: SQL*Loader (sqlldr) using staging or direct CSV load
+--   Option B: Oracle SQL Developer "Import Data..." wizard directly into
+--             DIM_PRODUCT, DIM_CUSTOMER, DIM_DATE, FACT_TRANSACTION
+--   Option C: Oracle External Tables / Staging-to-Star ETL MERGE script below
+-- =============================================================================
+
+-- Ensure tables exist by running 01_create_tables.sql first.
+-- Recommended load order to satisfy Foreign Key constraints:
+--   1. DIM_PRODUCT   <- data/output/dim_product.csv
+--   2. DIM_CUSTOMER  <- data/output/dim_customer.csv
+--   3. DIM_DATE      <- data/output/dim_date.csv
+--   4. FACT_TRANSACTION <- data/output/fact_transaction.csv
+
+-- =============================================================================
+-- STAGING TABLE FOR RAW/CLEANED TRANSACTION INGESTION (OPTIONAL ETL PATTERN)
+-- =============================================================================
+BEGIN
+    EXECUTE IMMEDIATE 'DROP TABLE STG_CLEANED_TRANSACTION PURGE';
+EXCEPTION
+    WHEN OTHERS THEN
+        IF SQLCODE != -942 THEN RAISE; END IF;
+END;
+/
+
+CREATE TABLE STG_CLEANED_TRANSACTION (
+    INVOICE_NO          VARCHAR2(20),
+    STOCK_CODE          VARCHAR2(20),
+    DESCRIPTION         VARCHAR2(255),
+    PRODUCT_CATEGORY    VARCHAR2(60),
+    CUSTOMER_ID         NUMBER(10),
+    COUNTRY             VARCHAR2(60),
+    DATE_KEY            NUMBER(8),
+    INVOICE_TIMESTAMP   TIMESTAMP,
+    QUANTITY            NUMBER(10),
+    UNIT_PRICE          NUMBER(10, 2),
+    LINE_TOTAL          NUMBER(14, 2),
+    BASKET_SIZE         NUMBER(10),
+    IS_ELIGIBLE_BASKET  NUMBER(1),
+    IS_RARE_PRODUCT     NUMBER(1)
+);
+
+-- =============================================================================
+-- SQL*LOADER CONTROL FILE REFERENCE (save as sql/load_fact.ctl if using sqlldr):
+--
+-- OPTIONS (SKIP=1, DIRECT=TRUE)
+-- LOAD DATA
+-- INFILE '../data/output/fact_transaction.csv'
+-- INTO TABLE FACT_TRANSACTION
+-- APPEND
+-- FIELDS TERMINATED BY ',' OPTIONALLY ENCLOSED BY '"'
+-- TRAILING NULLCOLS
+-- (
+--   INVOICE_NO,
+--   STOCK_CODE,
+--   CUSTOMER_ID,
+--   DATE_KEY,
+--   INVOICE_TIMESTAMP TIMESTAMP "YYYY-MM-DD HH24:MI:SS",
+--   QUANTITY,
+--   UNIT_PRICE,
+--   LINE_TOTAL,
+--   BASKET_SIZE,
+--   IS_ELIGIBLE_BASKET
+-- )
+-- =============================================================================
+
+-- =============================================================================
+-- IDEMPOTENT STAR SCHEMA MERGE FROM STAGING (If staging table is populated)
+-- =============================================================================
+MERGE INTO DIM_PRODUCT tgt
+USING (
+    SELECT
+        STOCK_CODE,
+        MAX(DESCRIPTION) AS DESCRIPTION,
+        MAX(PRODUCT_CATEGORY) AS PRODUCT_CATEGORY,
+        ROUND(AVG(UNIT_PRICE), 2) AS AVG_UNIT_PRICE,
+        MAX(IS_RARE_PRODUCT) AS IS_RARE_PRODUCT,
+        COUNT(DISTINCT INVOICE_NO) AS TOTAL_BASKETS
+    FROM STG_CLEANED_TRANSACTION
+    GROUP BY STOCK_CODE
+) src
+ON (tgt.STOCK_CODE = src.STOCK_CODE)
+WHEN MATCHED THEN
+    UPDATE SET
+        tgt.DESCRIPTION = src.DESCRIPTION,
+        tgt.PRODUCT_CATEGORY = src.PRODUCT_CATEGORY,
+        tgt.AVG_UNIT_PRICE = src.AVG_UNIT_PRICE,
+        tgt.IS_RARE_PRODUCT = src.IS_RARE_PRODUCT,
+        tgt.TOTAL_BASKETS = src.TOTAL_BASKETS
+WHEN NOT MATCHED THEN
+    INSERT (STOCK_CODE, DESCRIPTION, PRODUCT_CATEGORY, AVG_UNIT_PRICE, IS_RARE_PRODUCT, TOTAL_BASKETS)
+    VALUES (src.STOCK_CODE, src.DESCRIPTION, src.PRODUCT_CATEGORY, src.AVG_UNIT_PRICE, src.IS_RARE_PRODUCT, src.TOTAL_BASKETS);
+
+MERGE INTO DIM_CUSTOMER tgt
+USING (
+    SELECT
+        CUSTOMER_ID,
+        MAX(COUNTRY) AS COUNTRY,
+        TRUNC(MIN(INVOICE_TIMESTAMP)) AS FIRST_PURCHASE_DATE,
+        TRUNC(MAX(INVOICE_TIMESTAMP)) AS LAST_PURCHASE_DATE,
+        COUNT(DISTINCT INVOICE_NO) AS TOTAL_INVOICES,
+        SUM(LINE_TOTAL) AS TOTAL_SPEND
+    FROM STG_CLEANED_TRANSACTION
+    GROUP BY CUSTOMER_ID
+) src
+ON (tgt.CUSTOMER_ID = src.CUSTOMER_ID)
+WHEN MATCHED THEN
+    UPDATE SET
+        tgt.COUNTRY = src.COUNTRY,
+        tgt.FIRST_PURCHASE_DATE = src.FIRST_PURCHASE_DATE,
+        tgt.LAST_PURCHASE_DATE = src.LAST_PURCHASE_DATE,
+        tgt.TOTAL_INVOICES = src.TOTAL_INVOICES,
+        tgt.TOTAL_SPEND = src.TOTAL_SPEND
+WHEN NOT MATCHED THEN
+    INSERT (CUSTOMER_ID, COUNTRY, FIRST_PURCHASE_DATE, LAST_PURCHASE_DATE, TOTAL_INVOICES, TOTAL_SPEND)
+    VALUES (src.CUSTOMER_ID, src.COUNTRY, src.FIRST_PURCHASE_DATE, src.LAST_PURCHASE_DATE, src.TOTAL_INVOICES, src.TOTAL_SPEND);
+
+MERGE INTO DIM_DATE tgt
+USING (
+    SELECT DISTINCT
+        DATE_KEY,
+        TRUNC(INVOICE_TIMESTAMP) AS FULL_DATE,
+        EXTRACT(YEAR FROM INVOICE_TIMESTAMP) AS YEAR_NUM,
+        TO_NUMBER(TO_CHAR(INVOICE_TIMESTAMP, 'Q')) AS QUARTER_NUM,
+        EXTRACT(MONTH FROM INVOICE_TIMESTAMP) AS MONTH_NUM,
+        TRIM(TO_CHAR(INVOICE_TIMESTAMP, 'Month', 'NLS_DATE_LANGUAGE=ENGLISH')) AS MONTH_NAME,
+        TO_CHAR(INVOICE_TIMESTAMP, 'YYYY-MM') AS YEAR_MONTH,
+        EXTRACT(DAY FROM INVOICE_TIMESTAMP) AS DAY_OF_MONTH,
+        TO_NUMBER(TO_CHAR(INVOICE_TIMESTAMP, 'D')) AS DAY_OF_WEEK,
+        TRIM(TO_CHAR(INVOICE_TIMESTAMP, 'Day', 'NLS_DATE_LANGUAGE=ENGLISH')) AS DAY_NAME,
+        CASE WHEN TO_CHAR(INVOICE_TIMESTAMP, 'DY', 'NLS_DATE_LANGUAGE=ENGLISH') IN ('SAT', 'SUN') THEN 1 ELSE 0 END AS IS_WEEKEND
+    FROM STG_CLEANED_TRANSACTION
+) src
+ON (tgt.DATE_KEY = src.DATE_KEY)
+WHEN NOT MATCHED THEN
+    INSERT (DATE_KEY, FULL_DATE, YEAR_NUM, QUARTER_NUM, MONTH_NUM, MONTH_NAME, YEAR_MONTH, DAY_OF_MONTH, DAY_OF_WEEK, DAY_NAME, IS_WEEKEND)
+    VALUES (src.DATE_KEY, src.FULL_DATE, src.YEAR_NUM, src.QUARTER_NUM, src.MONTH_NUM, src.MONTH_NAME, src.YEAR_MONTH, src.DAY_OF_MONTH, src.DAY_OF_WEEK, src.DAY_NAME, src.IS_WEEKEND);
+
+-- Load Fact Table deduplicating by (INVOICE_NO, STOCK_CODE) to prevent pair inflation
+MERGE INTO FACT_TRANSACTION tgt
+USING (
+    SELECT
+        INVOICE_NO,
+        STOCK_CODE,
+        MAX(CUSTOMER_ID) AS CUSTOMER_ID,
+        MAX(DATE_KEY) AS DATE_KEY,
+        MIN(INVOICE_TIMESTAMP) AS INVOICE_TIMESTAMP,
+        SUM(QUANTITY) AS QUANTITY,
+        ROUND(SUM(LINE_TOTAL) / NULLIF(SUM(QUANTITY), 0), 2) AS UNIT_PRICE,
+        SUM(LINE_TOTAL) AS LINE_TOTAL,
+        MAX(BASKET_SIZE) AS BASKET_SIZE,
+        MAX(IS_ELIGIBLE_BASKET) AS IS_ELIGIBLE_BASKET
+    FROM STG_CLEANED_TRANSACTION
+    WHERE QUANTITY > 0 AND UNIT_PRICE > 0
+    GROUP BY INVOICE_NO, STOCK_CODE
+) src
+ON (tgt.INVOICE_NO = src.INVOICE_NO AND tgt.STOCK_CODE = src.STOCK_CODE)
+WHEN NOT MATCHED THEN
+    INSERT (INVOICE_NO, STOCK_CODE, CUSTOMER_ID, DATE_KEY, INVOICE_TIMESTAMP, QUANTITY, UNIT_PRICE, LINE_TOTAL, BASKET_SIZE, IS_ELIGIBLE_BASKET)
+    VALUES (src.INVOICE_NO, src.STOCK_CODE, src.CUSTOMER_ID, src.DATE_KEY, src.INVOICE_TIMESTAMP, src.QUANTITY, src.UNIT_PRICE, src.LINE_TOTAL, src.BASKET_SIZE, src.IS_ELIGIBLE_BASKET);
+
+COMMIT;
+
+-- Gather optimizer statistics for fast self-joins
+BEGIN
+    DBMS_STATS.GATHER_TABLE_STATS(USER, 'DIM_PRODUCT');
+    DBMS_STATS.GATHER_TABLE_STATS(USER, 'DIM_CUSTOMER');
+    DBMS_STATS.GATHER_TABLE_STATS(USER, 'DIM_DATE');
+    DBMS_STATS.GATHER_TABLE_STATS(USER, 'FACT_TRANSACTION');
+END;
+/

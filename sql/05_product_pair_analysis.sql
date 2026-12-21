@@ -1,0 +1,69 @@
+-- =============================================================================
+-- File: sql/05_product_pair_analysis.sql
+-- Purpose: Self-Join Market Basket Product Pair Analysis in Oracle SQL
+-- Guarantees:
+--   1. Identical eligible basket definition (IS_ELIGIBLE_BASKET = 1, IS_RARE_PRODUCT = 0)
+--   2. No self-pairing (a.STOCK_CODE < b.STOCK_CODE)
+--   3. No duplicate pairs from reversed product ordering (canonical A < B)
+--   4. No duplicate transaction lines inflating counts (DISTINCT INVOICE_NO + unique fact grain)
+-- =============================================================================
+
+WITH ELIGIBLE_LINES AS (
+    SELECT DISTINCT
+        f.INVOICE_NO,
+        f.STOCK_CODE
+    FROM FACT_TRANSACTION f
+    JOIN DIM_PRODUCT p
+      ON f.STOCK_CODE = p.STOCK_CODE
+    WHERE f.IS_ELIGIBLE_BASKET = 1
+      AND p.IS_RARE_PRODUCT = 0
+),
+TOTAL_ELIGIBLE AS (
+    SELECT COUNT(DISTINCT INVOICE_NO) AS TOTAL_BASKETS
+    FROM ELIGIBLE_LINES
+),
+ITEM_SUPPORT AS (
+    SELECT
+        STOCK_CODE,
+        COUNT(DISTINCT INVOICE_NO) AS ITEM_BASKET_COUNT
+    FROM ELIGIBLE_LINES
+    GROUP BY STOCK_CODE
+),
+PAIR_COUNTS AS (
+    SELECT
+        a.STOCK_CODE AS PRODUCT_A_CODE,
+        b.STOCK_CODE AS PRODUCT_B_CODE,
+        COUNT(DISTINCT a.INVOICE_NO) AS PAIR_BASKET_COUNT
+    FROM ELIGIBLE_LINES a
+    JOIN ELIGIBLE_LINES b
+      ON a.INVOICE_NO = b.INVOICE_NO
+     AND a.STOCK_CODE < b.STOCK_CODE -- Prevents self-pairs and reversed duplicates
+    GROUP BY a.STOCK_CODE, b.STOCK_CODE
+)
+SELECT
+    pc.PRODUCT_A_CODE,
+    pa.DESCRIPTION AS PRODUCT_A_DESC,
+    pc.PRODUCT_B_CODE,
+    pb.DESCRIPTION AS PRODUCT_B_DESC,
+    pc.PAIR_BASKET_COUNT,
+    sa.ITEM_BASKET_COUNT AS PRODUCT_A_BASKETS,
+    sb.ITEM_BASKET_COUNT AS PRODUCT_B_BASKETS,
+    te.TOTAL_BASKETS AS ELIGIBLE_BASKETS,
+    ROUND(sa.ITEM_BASKET_COUNT / te.TOTAL_BASKETS, 6) AS SUPPORT_A,
+    ROUND(sb.ITEM_BASKET_COUNT / te.TOTAL_BASKETS, 6) AS SUPPORT_B,
+    ROUND(pc.PAIR_BASKET_COUNT / te.TOTAL_BASKETS, 6) AS SUPPORT_PAIR,
+    ROUND(pc.PAIR_BASKET_COUNT / NULLIF(sa.ITEM_BASKET_COUNT, 0), 6) AS CONFIDENCE_A_TO_B,
+    ROUND(pc.PAIR_BASKET_COUNT / NULLIF(sb.ITEM_BASKET_COUNT, 0), 6) AS CONFIDENCE_B_TO_A,
+    ROUND(
+        (pc.PAIR_BASKET_COUNT / te.TOTAL_BASKETS)
+        / NULLIF((sa.ITEM_BASKET_COUNT / te.TOTAL_BASKETS) * (sb.ITEM_BASKET_COUNT / te.TOTAL_BASKETS), 0),
+        6
+    ) AS LIFT
+FROM PAIR_COUNTS pc
+JOIN ITEM_SUPPORT sa ON pc.PRODUCT_A_CODE = sa.STOCK_CODE
+JOIN ITEM_SUPPORT sb ON pc.PRODUCT_B_CODE = sb.STOCK_CODE
+JOIN DIM_PRODUCT pa ON pc.PRODUCT_A_CODE = pa.STOCK_CODE
+JOIN DIM_PRODUCT pb ON pc.PRODUCT_B_CODE = pb.STOCK_CODE
+CROSS JOIN TOTAL_ELIGIBLE te
+WHERE (pc.PAIR_BASKET_COUNT / te.TOTAL_BASKETS) >= 0.015 -- Matches configurable MIN_SUPPORT in config.py
+ORDER BY pc.PAIR_BASKET_COUNT DESC, LIFT DESC;
